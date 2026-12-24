@@ -8,7 +8,7 @@ A self-hosted remote development box built around [T3 Code](https://github.com/p
 | Web terminal (ttyd + tmux, basic auth) | `:7681` |
 | Dev-server preview | `:3000` |
 
-**Included:** T3 Code, Claude Code, Codex, GitHub CLI, Vercel CLI, Node 24 LTS, npm, pnpm, bun, TypeScript/tsx, Python 3 + uv, a build toolchain, headless Chromium with a Playwright MCP server already registered for Claude and Codex, and git/git-lfs, ripgrep, fd, fzf, bat, jq, yq, tmux, htop, shellcheck, sqlite3, psql and redis-cli.
+**Included:** T3 Code, Claude Code, Codex, GitHub CLI, Vercel CLI, Node 24 LTS, npm, pnpm, bun, TypeScript/tsx, Python 3 + uv, JDK 17 with Maven and Gradle (for [Ignition modules](#ignition-module-development)), a build toolchain, headless Chromium with a Playwright MCP server already registered for Claude and Codex, and git/git-lfs, ripgrep, fd, fzf, bat, jq, yq, tmux, htop, shellcheck, sqlite3, psql and redis-cli.
 
 The image is published at `ghcr.io/williamsrandrew/t3-docker` for `linux/amd64`.
 
@@ -113,6 +113,7 @@ Everything under `/home/dev` is on your volume:
 | `~/.gitconfig`, `~/.ssh` | Git identity, credential helper, SSH keys |
 | `~/.bash_history`, `~/.bashrc`, `~/.tmux.conf` | Your shell setup (seeded once, never overwritten) |
 | `~/.npm-global` | Claude Code and Codex (kept up to date here), plus anything you `npm i -g` |
+| `~/.m2`, `~/.gradle` | Maven and Gradle settings and downloaded dependencies |
 | `~/.bun`, `~/.local/bin`, `~/.cache` | Anything you install with `bun add -g`, `uv tool install`, and so on |
 
 `/workspace` is your code. Anything else in the container, including `apt install`s, is reset when the image updates. If you need something permanently, add it to the Dockerfile.
@@ -128,6 +129,21 @@ The image includes Chromium (about 390 MB with its fonts) so **agents can use a 
 **This is not T3's Browser panel** (**Settings → Integrations → Browser**). That panel is built into the T3 **desktop app** and runs on the computer you're viewing from, which is why the web UI says it's desktop-only. To use it, connect the T3 desktop app to this server; agents can then drive that browser through T3's preview tools. It loads pages from your computer, so the app you're previewing must be reachable from there. That's what the published port 3000 is for (see [Dev-server preview](#dev-server-preview)).
 
 Chromium needs `shm_size: 2g` (already in the compose files) and runs with `--no-sandbox`; see [Security](#security).
+
+## Ignition module development
+
+The image includes what you need to build modules for [Ignition](https://inductiveautomation.com) 8.3: Temurin JDK 17, Maven and Gradle. The Ignition SDK itself is downloaded by each project's build. To try it with one of Inductive Automation's examples:
+
+```bash
+cd /workspace
+git clone -b ignition-8.3 https://github.com/inductiveautomation/ignition-sdk-examples.git
+cd ignition-sdk-examples/scripting-function
+mvn package     # writes scripting-function-build/target/*-unsigned.modl
+```
+
+- **Gradle projects:** use the project's own `./gradlew` when it has one. The installed `gradle` is for projects without a wrapper. It's Gradle 8 because the module plugin (`io.ia.sdk.modl` 0.5.0) uses features deprecated for Gradle 9.
+- **Testing a module:** the image has no Ignition gateway, so install the `.modl` on a separate one. A gateway only accepts unsigned modules if it's started with `-Dignition.allowunsignedmodules=true`; use that on development gateways only. To sign modules, create a certificate with the JDK's `keytool`, and keep the keystore and passwords out of git.
+- **Ignition 8.1** needs JDK 11: build the image with `--build-arg JDK_VERSION=11`.
 
 ## Dev-server preview
 
@@ -206,7 +222,7 @@ To see the running image's versions, run `sudo docker inspect t3-dev --format '{
 
 The workflow in [`.github/workflows/build.yml`](.github/workflows/build.yml) builds the image and pushes it to `ghcr.io/<owner>/<repo>`. It runs on every push to `main`, on `v*` tags, daily (to check for new releases) and weekly. In a fork, it pushes to your own GHCR namespace. New GHCR packages start out private: to pull without logging in, make the package public under **your profile → Packages → t3-docker → Package settings → Change visibility**.
 
-Build options: `--build-arg T3CODE_VERSION=0.0.42` (also in the workflow's manual run), `CLAUDE_CODE_VERSION`, `CODEX_VERSION`, and `EXTRA_NPM_PACKAGES="opencode-ai @google/gemini-cli"` to bake in more npm CLIs.
+Build options: `--build-arg T3CODE_VERSION=0.0.42` (also in the workflow's manual run), `CLAUDE_CODE_VERSION`, `CODEX_VERSION`, `JDK_VERSION`, `MAVEN_VERSION`, `GRADLE_VERSION`, and `EXTRA_NPM_PACKAGES="opencode-ai @google/gemini-cli"` to bake in more npm CLIs.
 
 ## Security
 

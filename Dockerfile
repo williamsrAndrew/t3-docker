@@ -21,6 +21,10 @@ ARG CLAUDE_CODE_VERSION=latest
 ARG CODEX_VERSION=latest
 ARG TTYD_VERSION=1.7.7
 ARG YQ_VERSION=v4.55.1
+# Ignition module toolchain. Ignition 8.3 needs JDK 17 (8.1: JDK 11).
+ARG JDK_VERSION=17
+ARG MAVEN_VERSION=3.9.16
+ARG GRADLE_VERSION=8.14.9
 # Extra global npm packages to bake in, space separated (e.g. "opencode-ai @google/gemini-cli").
 ARG EXTRA_NPM_PACKAGES=""
 
@@ -75,6 +79,33 @@ RUN case "${TARGETARCH:-amd64}" in \
         -o /usr/local/bin/yq \
     && chmod 0755 /usr/local/bin/yq \
     && rm -f /tmp/ttyd.*
+
+# ── Ignition module development: JDK, Maven, Gradle ──────────────────────────
+# Debian trixie has no JDK 17, so it comes from Eclipse Temurin's apt repo.
+# Maven and Gradle are upstream releases: Debian's would pull in a second JRE.
+RUN curl -fsSL https://packages.adoptium.net/artifactory/api/gpg/key/public \
+        -o /usr/share/keyrings/adoptium.asc \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/adoptium.asc] https://packages.adoptium.net/artifactory/deb trixie main" \
+        > /etc/apt/sources.list.d/adoptium.list \
+    && apt-get update && apt-get install -y --no-install-recommends "temurin-${JDK_VERSION}-jdk" \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -s "temurin-${JDK_VERSION}-jdk-$(dpkg --print-architecture)" /usr/lib/jvm/default \
+    && cd /tmp \
+    && maven="apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
+    && maven_url="https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/${MAVEN_VERSION}/${maven}" \
+    && curl -fsSLO "$maven_url" \
+    && echo "$(curl -fsSL "${maven_url}.sha512")  ${maven}" | sha512sum -c - \
+    && tar -xzf "$maven" -C /opt \
+    && ln -s "/opt/apache-maven-${MAVEN_VERSION}/bin/mvn" /usr/local/bin/mvn \
+    && gradle="gradle-${GRADLE_VERSION}-bin.zip" \
+    && curl -fsSLO "https://services.gradle.org/distributions/${gradle}" \
+    && echo "$(curl -fsSL "https://services.gradle.org/distributions/${gradle}.sha256")  ${gradle}" | sha256sum -c - \
+    && unzip -q "$gradle" -d /opt \
+    && ln -s "/opt/gradle-${GRADLE_VERSION}/bin/gradle" /usr/local/bin/gradle \
+    && rm -f "$maven" "$gradle" \
+    && export JAVA_HOME=/usr/lib/jvm/default \
+    && javac -version && mvn --version && gradle --version \
+    && rm -rf /root/.gradle /root/.m2
 
 # ── Bun + uv (installed system-wide) ─────────────────────────────────────────
 RUN curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash \
@@ -160,6 +191,7 @@ ENV SHELL=/bin/bash \
     # npm 12 skips install scripts by default; Claude's puts its binary in place.
     NPM_CONFIG_ALLOW_SCRIPTS=@anthropic-ai/claude-code \
     BUN_INSTALL=/home/dev/.bun \
+    JAVA_HOME=/usr/lib/jvm/default \
     PATH=/home/dev/.local/bin:/home/dev/.npm-global/bin:/home/dev/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     # Claude's own background updater stays off; devbox-update and T3 handle it.
     DISABLE_AUTOUPDATER=1 \
@@ -179,6 +211,6 @@ LABEL org.opencontainers.image.title="t3-docker" \
       dev.t3docker.version.t3code="${T3CODE_VERSION}" \
       dev.t3docker.version.claude-code="${CLAUDE_CODE_VERSION}" \
       dev.t3docker.version.codex="${CODEX_VERSION}" \
-      org.opencontainers.image.description="Remote dev box: T3 Code + Claude Code + Codex + gh + vercel + node/bun + headless Chromium"
+      org.opencontainers.image.description="Remote dev box: T3 Code + Claude Code + Codex + gh + vercel + node/bun + JDK/Maven/Gradle + headless Chromium"
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/devbox-entrypoint"]
